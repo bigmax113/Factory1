@@ -8,7 +8,7 @@ from flask import Flask, render_template, request, jsonify
 app = Flask(__name__)
 
 # xAI credentials (kept server-side in Render env vars)
-API_KEY = os.getenv("API_KEY")
+API_KEY = os.getenv("API_KEY") or os.getenv("XAI_API_KEY")
 MODEL = os.getenv("XAI_MODEL", "grok-4-fast-reasoning-latest")
 XAI_URL = os.getenv("XAI_CHAT_URL", "https://api.x.ai/v1/chat/completions")
 
@@ -36,12 +36,12 @@ def _supported_targets_list() -> list[str]:
 
 def _require_api_token():
     """Auth for IT4 integration endpoints."""
-    expected = API_TOKEN
+    expected = (os.getenv("API_TOKEN") or "").strip()
     if not expected:
         # Misconfiguration: do not silently allow access.
         return jsonify({"error": "server_misconfigured", "details": "API_TOKEN is not set"}), 500
 
-    got = request.headers.get("X-API-Token")
+    got = (request.headers.get("X-API-Token") or "").strip()
     if not got or got != expected:
         return jsonify({"error": "unauthorized"}), 401
     return None
@@ -49,7 +49,7 @@ def _require_api_token():
 
 def _call_xai_chat(messages: list[dict], max_output_tokens: int = 4096, timeout_sec: int = 120) -> str:
     if not API_KEY:
-        raise RuntimeError("API_KEY not found in environment")
+        raise RuntimeError("API_KEY (or XAI_API_KEY) not found in environment")
     headers = {
         "Authorization": f"Bearer {API_KEY}",
         "Content-Type": "application/json",
@@ -184,7 +184,7 @@ def v1_translate():
             }), 400
 
     if not API_KEY:
-        return jsonify({"error": "server_misconfigured", "details": "API_KEY is not set"}), 500
+        return jsonify({"error": "server_misconfigured", "details": "API_KEY (or XAI_API_KEY) is not set"}), 500
 
     # Ask the model to return STRICT JSON. Keys must match targets.
     targets_str = ", ".join(targets)
