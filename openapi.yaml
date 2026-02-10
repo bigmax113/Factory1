@@ -26,15 +26,38 @@ components:
           items:
             type: string
           description: Target language codes (defined by the consumer).
+        output:
+          type: string
+          enum: [map, list]
+          default: map
+          description: |
+            Output format.
+            - map: translations is an object {code: text, ...} (default)
+            - list: translations is an array of objects [{lang, translation}, ...]
+    TranslationItem:
+      type: object
+      required: [lang, translation]
+      properties:
+        lang:
+          type: string
+          description: Target language code.
+        translation:
+          type: string
+          description: Translated text.
     TranslateResponse:
       type: object
       required: [translations, time_sec]
       properties:
         translations:
-          type: object
-          additionalProperties:
-            type: string
-          description: Map target_code -> translated text.
+          oneOf:
+            - type: object
+              additionalProperties:
+                type: string
+              description: Map target_code -> translated text.
+            - type: array
+              items:
+                $ref: "#/components/schemas/TranslationItem"
+              description: List of translations (ordered as targets).
         time_sec:
           type: number
           format: float
