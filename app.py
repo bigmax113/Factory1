@@ -10,21 +10,24 @@ app = Flask(__name__)
 # ---------------------------
 # Config (Render env vars)
 # ---------------------------
-MODEL = os.getenv("XAI_MODEL", "grok-4-fast-reasoning-latest")
+# NOTE: We intentionally read API_KEY / API_TOKEN at request-time (not module import-time)
+# to avoid 'stale env' confusion after redeploys/restarts.
+
+MODEL = os.getenv("XAI_MODEL", "grok-4-fast-non-reasoning")  # better default for translation
 XAI_URL = os.getenv("XAI_CHAT_URL", "https://api.x.ai/v1/chat/completions")
 
 MAX_WORDS = int(os.getenv("MAX_WORDS", "500"))
-SUPPORTED_LANGUAGES = os.getenv("SUPPORTED_LANGUAGES", "").strip()  # e.g. "en,ar,ru,fr" (optional)
+SUPPORTED_LANGUAGES = (os.getenv("SUPPORTED_LANGUAGES") or "").strip()  # optional: 'en,ru,ar,fr'
 
-# Decoding knobs (critical for "no hallucinations")
+# Sampling knobs (critical for stability)
 XAI_TEMPERATURE = float(os.getenv("XAI_TEMPERATURE", "0"))
 XAI_TOP_P = float(os.getenv("XAI_TOP_P", "1"))
 XAI_TIMEOUT_SEC = int(os.getenv("XAI_TIMEOUT_SEC", "120"))
 
-# Verify translations for non-English input (2-pass). Default ON to stop "random unrelated text".
-VERIFY_NON_EN = os.getenv("VERIFY_NON_EN", "1").strip().lower() not in ("0", "false", "no", "off")
+# 2-pass QA for non-English input (default ON)
+VERIFY_NON_EN = (os.getenv("VERIFY_NON_EN", "1").strip().lower() not in ("0", "false", "no", "off"))
 
-# UI languages (legacy /translate endpoint)
+# UI languages (legacy endpoint /translate used by the Tkinter/web UI)
 LANGUAGES = [
     ("Английский", "английский"), ("Испанский", "испанский"), ("Французский", "французский"),
     ("Итальянский", "итальянский"), ("Латышский", "латышский"), ("Эстонский", "эстонский"),
@@ -34,35 +37,31 @@ LANGUAGES = [
 
 
 # ---------------------------
-# Helpers: env getters
+# Env getters (strip() is important)
 # ---------------------------
-def _get_api_key() -> str | None:
-    # Support both names to avoid configuration confusion
-    key = (os.getenv("API_KEY") or os.getenv("XAI_API_KEY") or "").strip()
-    return key or None
+def _get_api_key():
+    # Support both names to prevent misconfiguration
+    k = (os.getenv("API_KEY") or os.getenv("XAI_API_KEY") or "").strip()
+    return k or None
 
 
-def _get_api_token() -> str | None:
-    tok = (os.getenv("API_TOKEN") or "").strip()
-    return tok or None
+def _get_api_token():
+    t = (os.getenv("API_TOKEN") or "").strip()
+    return t or None
 
 
-def _supported_targets_list() -> list[str]:
-    raw = (os.getenv("SUPPORTED_LANGUAGES") or "").strip()
-    if not raw:
+def _supported_targets_list():
+    if not SUPPORTED_LANGUAGES:
         return []
-    return [x.strip() for x in raw.split(",") if x.strip()]
+    return [x.strip() for x in SUPPORTED_LANGUAGES.split(",") if x.strip()]
 
 
 def _detect_source_lang(text: str) -> str:
-    """
-    Very cheap heuristic hint:
-      - Cyrillic -> ru
-      - Latin -> en
-      - otherwise -> auto
-    """
+    """Cheap hints. Client may still pass source_lang explicitly."""
     if re.search(r"[\u0400-\u04FF]", text or ""):
         return "ru"
+    if re.search(r"[\u0370-\u03FF\u1F00-\u1FFF]", text or ""):  # Greek ranges
+        return "el"
     if re.search(r"[A-Za-z]", text or ""):
         return "en"
     return "auto"
@@ -86,35 +85,39 @@ def _require_api_token():
 # ---------------------------
 # xAI call + JSON extraction
 # ---------------------------
-def _call_xai_chat(messages: list[dict], max_output_tokens: int = 4096, timeout_sec: int | None = None) -> str:
+def _call_xai_chat(messages, max_output_tokens: int = 4096, timeout_sec: int | None = None) -> str:
     api_key = _get_api_key()
     if not api_key:
         raise RuntimeError("API_KEY is not set")
 
     headers = {
         "Authorization": f"Bearer {api_key}",
-        "Content-Type": "application/json",
+        # IMPORTANT:
+        # requests.post(..., json=payload) uses ensure_ascii=True by default (escapes non-ASCII as \uXXXX).
+        # Some gateways/providers occasionally mishandle escaped unicode.
+        # We send UTF-8 JSON bytes with ensure_ascii=False to preserve original characters.
+        "Content-Type": "application/json; charset=utf-8",
+        "Accept": "application/json",
     }
 
     payload = {
         "model": MODEL,
         "messages": messages,
-        # keep your existing param name to not break deployments
         "max_output_tokens": max_output_tokens,
-        # determinism to kill hallucinations
         "temperature": XAI_TEMPERATURE,
         "top_p": XAI_TOP_P,
     }
 
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     r = requests.post(
         XAI_URL,
         headers=headers,
-        json=payload,
+        data=body,
         timeout=timeout_sec or XAI_TIMEOUT_SEC,
     )
     r.raise_for_status()
 
-    if not (r.headers.get("Content-Type", "").startswith("application/json")):
+    if not r.headers.get("Content-Type", "").startswith("application/json"):
         raise RuntimeError(f"Unexpected content-type: {r.headers.get('Content-Type')}. Body: {r.text[:200]}")
 
     data = r.json()
@@ -122,7 +125,6 @@ def _call_xai_chat(messages: list[dict], max_output_tokens: int = 4096, timeout_
 
 
 def _extract_json_object(text: str) -> dict:
-    """Best-effort JSON object extraction from model output."""
     t = (text or "").strip()
 
     # Direct parse
@@ -144,22 +146,17 @@ def _extract_json_object(text: str) -> dict:
     raise ValueError("Model output is not a valid JSON object")
 
 
-def _build_translate_prompts(source_text: str, targets: list[str], source_lang: str) -> tuple[str, str]:
-    """
-    Strong prompt to prevent substitution of the input.
-    Use English instructions for maximum compliance across languages.
-    """
+def _build_translate_prompts(source_text: str, targets: list[str], source_lang: str):
     targets_str = ", ".join(targets)
 
     system = (
         "You are a professional translator.\n"
-        "You MUST translate the provided source_text into each language in targets.\n"
-        "CRITICAL RULES:\n"
-        "1) Translate STRICTLY the provided source_text. Do NOT replace it with different content.\n"
-        "2) Preserve meaning. Preserve numbers, dates, times, units, and punctuation.\n"
-        "3) Return ONLY one valid JSON object. No markdown, no commentary.\n"
-        "4) JSON keys MUST exactly match the targets list. Do not add extra keys.\n"
-        "5) If you cannot translate reliably, return an empty string for that target.\n"
+        "Return ONLY one valid JSON object (no markdown, no commentary).\n"
+        "JSON keys MUST exactly match the targets list.\n"
+        "Translate STRICTLY the provided source_text. Do NOT replace it with different content.\n"
+        "Preserve meaning, numbers, dates/times, units, punctuation and proper names.\n"
+        "Do NOT introduce profanity unless it exists in the source_text.\n"
+        "If translation is not possible, return an empty string for that target.\n"
     )
 
     user = (
@@ -169,21 +166,18 @@ def _build_translate_prompts(source_text: str, targets: list[str], source_lang: 
         "SOURCE_TEXT:\n"
         f"{source_text}\n"
     )
-
     return system, user
 
 
-def _build_qa_prompts(source_text: str, targets: list[str], candidate_translations: dict, source_lang: str) -> tuple[str, str]:
+def _build_qa_prompts(source_text: str, targets: list[str], candidate: dict, source_lang: str):
     targets_str = ", ".join(targets)
-    cand_json = json.dumps(candidate_translations, ensure_ascii=False)
+    cand_json = json.dumps(candidate, ensure_ascii=False)
 
     system = (
         "You are a strict translation QA checker.\n"
-        "You will receive source_text and candidate translations.\n"
-        "For each target, ensure the translation is a faithful translation of source_text.\n"
-        "If a candidate is unrelated, hallucinated, or changes meaning — FIX it.\n"
+        "Fix any translation that is unrelated/hallucinated or changes meaning.\n"
         "Return ONLY one valid JSON object with exactly the same keys as targets.\n"
-        "No extra keys, no commentary.\n"
+        "Do NOT introduce profanity unless it exists in the source_text.\n"
     )
 
     user = (
@@ -194,7 +188,6 @@ def _build_qa_prompts(source_text: str, targets: list[str], candidate_translatio
         "CANDIDATE_TRANSLATIONS_JSON:\n"
         f"{cand_json}\n"
     )
-
     return system, user
 
 
@@ -218,10 +211,7 @@ def v1_languages():
         return auth_err
 
     langs = _supported_targets_list()
-    return jsonify({
-        "languages": langs,
-        "validation": bool(langs),
-    }), 200
+    return jsonify({"languages": langs, "validation": bool(langs)}), 200
 
 
 @app.route("/v1/translate", methods=["POST"])
@@ -231,11 +221,9 @@ def v1_translate():
         return auth_err
 
     data = request.get_json(silent=True) or {}
-
     text = (data.get("text") or "").strip()
     targets = data.get("targets") or data.get("target_languages") or data.get("languages") or []
 
-    # Optional hint from client
     source_lang = (data.get("source_lang") or data.get("source") or data.get("source_language") or "").strip().lower()
     if not source_lang:
         source_lang = _detect_source_lang(text)
@@ -256,11 +244,7 @@ def v1_translate():
     if supported:
         bad = [t for t in targets if t not in supported]
         if bad:
-            return jsonify({
-                "error": "unsupported_language",
-                "details": f"Unsupported targets: {', '.join(bad)}",
-                "supported": supported
-            }), 400
+            return jsonify({"error": "unsupported_language", "details": f"Unsupported targets: {', '.join(bad)}", "supported": supported}), 400
 
     if not _get_api_key():
         return jsonify({"error": "server_misconfigured", "details": "API_KEY is not set"}), 500
@@ -268,26 +252,19 @@ def v1_translate():
     start = time.time()
 
     try:
-        # 1st pass translation
         sys1, usr1 = _build_translate_prompts(text, targets, source_lang)
         raw1 = _call_xai_chat(
-            messages=[
-                {"role": "system", "content": sys1},
-                {"role": "user", "content": usr1},
-            ],
+            messages=[{"role": "system", "content": sys1}, {"role": "user", "content": usr1}],
             max_output_tokens=4096,
         )
         obj1 = _extract_json_object(raw1)
         translations = {t: str(obj1.get(t, "")).strip() for t in targets}
 
-        # 2nd pass QA for non-English inputs (default ON)
+        # Second pass QA for non-English input (default ON)
         if VERIFY_NON_EN and source_lang not in ("en", "eng", "english"):
             sys2, usr2 = _build_qa_prompts(text, targets, translations, source_lang)
             raw2 = _call_xai_chat(
-                messages=[
-                    {"role": "system", "content": sys2},
-                    {"role": "user", "content": usr2},
-                ],
+                messages=[{"role": "system", "content": sys2}, {"role": "user", "content": usr2}],
                 max_output_tokens=4096,
             )
             obj2 = _extract_json_object(raw2)
