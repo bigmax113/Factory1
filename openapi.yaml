@@ -1,0 +1,152 @@
+openapi: 3.0.3
+info:
+  title: IT4 Translator API
+  version: "1.0.0"
+  description: |
+    Simple translation API deployed on Render. Auth via X-API-Token header.
+servers:
+  - url: https://<host>
+components:
+  securitySchemes:
+    ApiToken:
+      type: apiKey
+      in: header
+      name: X-API-Token
+  schemas:
+    TranslateRequest:
+      type: object
+      required: [text, targets]
+      properties:
+        text:
+          type: string
+          description: Source text to translate (server may enforce word limit).
+        targets:
+          type: array
+          minItems: 1
+          items:
+            type: string
+          description: Target language codes (defined by the consumer).
+    TranslateResponse:
+      type: object
+      required: [translations, time_sec]
+      properties:
+        translations:
+          type: object
+          additionalProperties:
+            type: string
+          description: Map target_code -> translated text.
+        time_sec:
+          type: number
+          format: float
+          description: Translation latency in seconds (server-side).
+    LanguagesResponse:
+      type: object
+      required: [languages, validation]
+      properties:
+        languages:
+          type: array
+          items:
+            type: string
+          description: Supported target codes (empty if pass-through mode).
+        validation:
+          type: boolean
+          description: |
+            true -> server validates targets against `languages`;
+            false -> server accepts any target code (pass-through).
+    HealthResponse:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          example: ok
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+        details:
+          type: string
+        supported:
+          type: array
+          items:
+            type: string
+paths:
+  /v1/translate:
+    post:
+      summary: Translate text into multiple target languages
+      security:
+        - ApiToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TranslateRequest"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TranslateResponse"
+        "400":
+          description: Validation error / unsupported language
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Unauthorized (missing/invalid X-API-Token)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "502":
+          description: Upstream error or invalid model output
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: Server misconfiguration/internal error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /v1/translate/languages:
+    get:
+      summary: List supported target language codes (if server validation is enabled)
+      security:
+        - ApiToken: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LanguagesResponse"
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: Server misconfiguration/internal error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /v1/health:
+    get:
+      summary: Health check
+      security: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
