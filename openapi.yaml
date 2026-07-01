@@ -3,9 +3,9 @@ info:
   title: IT4 Translator API
   version: "1.0.0"
   description: |
-    Simple translation API deployed on Render. Auth via X-API-Token header.
+    Simple translation API deployed as a Cloudflare Worker. Auth via X-API-Token header.
 servers:
-  - url: https://<host>
+  - url: https://factory1-translator.<account>.workers.dev
 components:
   securitySchemes:
     ApiToken:

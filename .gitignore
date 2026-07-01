@@ -1,0 +1,9 @@
+node_modules/
+.wrangler/
+.dev.vars
+.secrets.*
+npm-debug.log*
+
+__pycache__/
+_pycache_/
+*.pyc

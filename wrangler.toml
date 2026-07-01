@@ -1,0 +1,10 @@
+name = "factory1-translator"
+main = "src/worker.js"
+compatibility_date = "2026-07-01"
+
+[vars]
+XAI_MODEL = "grok-4.3"
+XAI_CHAT_URL = "https://api.x.ai/v1/chat/completions"
+MAX_WORDS = "500"
+SUPPORTED_LANGUAGES = ""
+CORS_ORIGIN = ""

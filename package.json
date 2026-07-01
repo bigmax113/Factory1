@@ -1,0 +1,15 @@
+{
+  "name": "factory1-translator-worker",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Cloudflare Worker version of the Factory1 translation API.",
+  "scripts": {
+    "test": "node test/worker.test.mjs",
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}
