@@ -94,5 +94,5 @@ Add these repository secrets in GitHub:
 - `API_KEY`
 - `API_TOKEN`
 
-Then run the `Deploy Cloudflare Worker` workflow manually, or push to `main`.
+Then run the `Deploy Cloudflare Worker` workflow manually.
 The workflow uploads `API_KEY` and `API_TOKEN` through Wrangler's `--secrets-file` option during deployment.
