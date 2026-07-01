@@ -9,7 +9,7 @@ app = Flask(__name__)
 
 # xAI credentials (kept server-side in Render env vars)
 API_KEY = os.getenv("API_KEY")
-MODEL = os.getenv("XAI_MODEL", "grok-4-fast-reasoning-latest")
+MODEL = os.getenv("XAI_MODEL", "grok-4.3")
 XAI_URL = os.getenv("XAI_CHAT_URL", "https://api.x.ai/v1/chat/completions")
 
 # IT4 integration auth (Render env var)
