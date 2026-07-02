@@ -2,6 +2,20 @@
 
 Cloudflare Worker version of the Factory1 translation service.
 
+## Production URL
+
+Use this base URL for client integrations:
+
+```text
+https://translate.bigmax113.com
+```
+
+The fallback Cloudflare Workers URL is:
+
+```text
+https://factory1-translator.bigmax113.workers.dev
+```
+
 ## Endpoints
 
 - `GET /` - service metadata
@@ -80,7 +94,7 @@ Deploy:
 npm run deploy
 ```
 
-After deploy, use the `workers.dev` URL from Wrangler output as the client-facing base URL.
+After deploy, use `https://translate.bigmax113.com` as the client-facing base URL.
 
 ## GitHub Actions deploy
 

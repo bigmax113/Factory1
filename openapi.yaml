@@ -5,7 +5,10 @@ info:
   description: |
     Simple translation API deployed as a Cloudflare Worker. Auth via X-API-Token header.
 servers:
-  - url: https://factory1-translator.<account>.workers.dev
+  - url: https://translate.bigmax113.com
+    description: Production custom domain
+  - url: https://factory1-translator.bigmax113.workers.dev
+    description: Cloudflare Workers fallback URL
 components:
   securitySchemes:
     ApiToken:
