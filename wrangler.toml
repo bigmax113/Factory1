@@ -1,6 +1,7 @@
 name = "factory1-translator"
 main = "src/worker.js"
 compatibility_date = "2026-07-01"
+compatibility_flags = ["enable_request_signal"]
 
 [vars]
 XAI_MODEL = "grok-4.3"
@@ -8,3 +9,9 @@ XAI_CHAT_URL = "https://api.x.ai/v1/chat/completions"
 MAX_WORDS = "500"
 SUPPORTED_LANGUAGES = ""
 CORS_ORIGIN = ""
+
+# One routing configuration for both the Cloudflare API and Render.
+MODEL_ORDER = "xai,openai,anthropic"
+OPENAI_MODEL = "gpt-6-luna"
+ANTHROPIC_MODEL = "claude-haiku-5-5"
+PROVIDER_TIMEOUT_MS = "30000"

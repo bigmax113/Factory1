@@ -54,6 +54,8 @@ async function testListOutput() {
     const payload = JSON.parse(init.body);
     assert.equal(payload.model, "grok-4.3");
     assert.equal(payload.messages.length, 2);
+    assert.equal(payload.max_tokens, 4096);
+    assert.deepEqual(payload.response_format, { type: "json_object" });
 
     return new Response(
       JSON.stringify({

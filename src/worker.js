@@ -1,13 +1,14 @@
-const DEFAULT_XAI_CHAT_URL = "https://api.x.ai/v1/chat/completions";
-const DEFAULT_MODEL = "grok-4.3";
+import { createModelRouter, RouterError as ServiceError, parseTranslationJson } from "./model-router.js";
+const modelRouter = createModelRouter();
 const DEFAULT_MAX_WORDS = 500;
 
-function jsonResponse(body, status = 200, env = {}) {
+function jsonResponse(body, status = 200, env = {}, extraHeaders = {}) {
   return new Response(JSON.stringify(body, null, 2), {
     status,
     headers: {
       "Content-Type": "application/json; charset=utf-8",
       ...corsHeaders(env),
+      ...extraHeaders,
     },
   });
 }
@@ -22,6 +23,7 @@ function corsHeaders(env = {}) {
     "Access-Control-Allow-Origin": origin,
     "Access-Control-Allow-Methods": "GET,POST,OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type,X-API-Token",
+    "Access-Control-Expose-Headers": "X-AI-Provider,X-AI-Model,X-AI-Fallbacks",
   };
 }
 
@@ -73,81 +75,42 @@ function requireApiToken(request, env = {}) {
 
 async function parseJsonBody(request) {
   try {
-    return await request.json();
+    const data = await request.json();
+    return data && typeof data === "object" && !Array.isArray(data) ? data : {};
   } catch {
     return {};
   }
 }
 
-function extractJsonObject(text) {
-  const trimmed = String(text || "").trim();
-
-  try {
-    const direct = JSON.parse(trimmed);
-    if (direct && typeof direct === "object" && !Array.isArray(direct)) {
-      return direct;
-    }
-  } catch {
-    // Fall through to best-effort extraction.
-  }
-
-  const match = trimmed.match(/\{[\s\S]*\}/);
-  if (!match) {
-    throw new Error("Model output is not a valid JSON object");
-  }
-
-  const extracted = JSON.parse(match[0]);
-  if (!extracted || typeof extracted !== "object" || Array.isArray(extracted)) {
-    throw new Error("Model output is not a valid JSON object");
-  }
-
-  return extracted;
+function routingHeaders(result) {
+  return { "X-AI-Provider": result.provider, "X-AI-Model": result.model, "X-AI-Fallbacks": String(result.attempts.length) };
 }
 
-async function callXaiChat(env, messages, maxOutputTokens = 4096) {
-  if (!env.API_KEY) {
-    throw new ServiceError(500, "server_misconfigured", "API_KEY is not set");
+async function internalRouterHandler(request, env, statusOnly = false) {
+  if (!env.ROUTER_API_TOKEN) return jsonResponse({ error: "router_not_configured" }, 503);
+  if (request.headers.get("Authorization") !== `Bearer ${env.ROUTER_API_TOKEN}`) return jsonResponse({ error: "unauthorized" }, 401);
+  try {
+    if (statusOnly) return jsonResponse({ providers: modelRouter.status(env) });
+    const raw = await request.text();
+    if (raw.length > 130000) return jsonResponse({ error: "invalid_request", details: "Router input is too large" }, 413);
+    let data;
+    try { data = JSON.parse(raw); } catch { return jsonResponse({ error: "invalid_request" }, 400); }
+    if (!data || typeof data !== "object" || Array.isArray(data)) return jsonResponse({ error: "invalid_request" }, 400);
+    const messages = data.messages;
+    const targets = data.targets ?? [];
+    const limit = data.max_output_tokens ?? 4096;
+    if (!Array.isArray(messages) || !messages.length || messages.length > 16
+      || messages.some(m => !m || !["system", "user", "assistant"].includes(m.role) || typeof m.content !== "string")
+      || !messages.some(m => m.role === "user") || !Number.isInteger(limit) || limit < 128 || limit > 16384
+      || !Array.isArray(targets) || targets.length > 64 || targets.some(t => typeof t !== "string" || !t || t.length > 128)) {
+      return jsonResponse({ error: "invalid_request", details: "Invalid router messages, targets or token limit" }, 400);
+    }
+    const result = await modelRouter.complete(env, messages, { targets, maxOutputTokens: limit, signal: request.signal });
+    return jsonResponse(result, 200, {}, routingHeaders(result));
+  } catch (error) {
+    if (error instanceof ServiceError) return jsonResponse({ error: error.code, details: error.details, attempts: error.attempts }, error.status);
+    return jsonResponse({ error: "router_error", details: "Router could not complete the request" }, 502);
   }
-
-  const response = await fetch(env.XAI_CHAT_URL || DEFAULT_XAI_CHAT_URL, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${env.API_KEY}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      model: env.XAI_MODEL || DEFAULT_MODEL,
-      messages,
-      max_output_tokens: maxOutputTokens,
-    }),
-  });
-
-  const contentType = response.headers.get("Content-Type") || "";
-  const bodyText = await response.text();
-
-  if (!response.ok) {
-    throw new ServiceError(
-      502,
-      "upstream_http_error",
-      bodyText.slice(0, 2000) || `xAI request failed with status ${response.status}`,
-    );
-  }
-
-  if (!contentType.toLowerCase().startsWith("application/json")) {
-    throw new ServiceError(
-      502,
-      "upstream_http_error",
-      `Unexpected content-type: ${contentType}. Body: ${bodyText.slice(0, 200)}`,
-    );
-  }
-
-  const data = JSON.parse(bodyText);
-  const content = data?.choices?.[0]?.message?.content;
-  if (typeof content !== "string") {
-    throw new ServiceError(502, "upstream_http_error", "xAI response has no message content");
-  }
-
-  return content;
 }
 
 async function translateHandler(request, env) {
@@ -227,6 +190,7 @@ async function translateHandler(request, env) {
     'Use this exact format: {"<target>":"<translation>",...}.',
     "Each key must match one target language code from the request.",
     "Do not add extra keys.",
+    "Translate Serbian into Latin script. Preserve requested language codes, numbers, units, markup and placeholders.",
   ].join("\n");
   const user = [
     `targets: ${targetsText}`,
@@ -238,11 +202,11 @@ async function translateHandler(request, env) {
   ].join("\n");
 
   try {
-    const raw = await callXaiChat(env, [
+    const result = await modelRouter.complete(env, [
       { role: "system", content: system },
       { role: "user", content: user },
-    ]);
-    const parsed = extractJsonObject(raw);
+    ], { targets, signal: request.signal });
+    const parsed = parseTranslationJson(result.text, targets);
     const translations = Object.fromEntries(
       targets.map((target) => [target, String(parsed[target] || "").trim()]),
     );
@@ -258,6 +222,7 @@ async function translateHandler(request, env) {
       },
       200,
       env,
+      routingHeaders(result),
     );
   } catch (error) {
     if (error instanceof SyntaxError) {
@@ -269,7 +234,7 @@ async function translateHandler(request, env) {
     }
 
     if (error instanceof ServiceError) {
-      return jsonResponse({ error: error.code, details: error.details }, error.status, env);
+      return jsonResponse({ error: error.code, details: error.details, attempts: error.attempts }, error.status, env);
     }
 
     return jsonResponse({ error: "server_error", details: String(error.message || error) }, 500, env);
@@ -288,15 +253,6 @@ function languagesHandler(request, env) {
 
 function notFound(env) {
   return jsonResponse({ error: "not_found" }, 404, env);
-}
-
-class ServiceError extends Error {
-  constructor(status, code, details) {
-    super(details);
-    this.status = status;
-    this.code = code;
-    this.details = details;
-  }
 }
 
 export default {
@@ -319,6 +275,9 @@ export default {
         env,
       );
     }
+
+    if (path === "/internal/chat" && request.method === "POST") return internalRouterHandler(request, env);
+    if (path === "/internal/router/status" && request.method === "GET") return internalRouterHandler(request, env, true);
 
     if (path === "/v1/health" && request.method === "GET") {
       return jsonResponse({ status: "ok" }, 200, env);

@@ -1,6 +1,8 @@
 # Factory1 Translator API
 
-Cloudflare Worker version of the Factory1 translation service.
+Cloudflare Worker version of the Factory1 translation service, with a shared Grok → OpenAI → Claude model router for Cloudflare and Render.
+
+See [central router configuration and failover](docs/model-router.md).
 
 ## Production URL
 
@@ -78,6 +80,9 @@ Set secrets:
 ```powershell
 npx wrangler secret put API_KEY
 npx wrangler secret put API_TOKEN
+npx wrangler secret put OPENAI_API_KEY
+npx wrangler secret put ANTHROPIC_API_KEY
+npx wrangler secret put ROUTER_API_TOKEN
 ```
 
 Optional variables are in `wrangler.toml`:
@@ -105,8 +110,5 @@ Add these repository secrets in GitHub:
 
 - `CLOUDFLARE_API_TOKEN`
 - `CLOUDFLARE_ACCOUNT_ID`
-- `API_KEY`
-- `API_TOKEN`
 
-Then run the `Deploy Cloudflare Worker` workflow manually.
-The workflow uploads `API_KEY` and `API_TOKEN` through Wrangler's `--secrets-file` option during deployment.
+Then run the `Deploy Cloudflare Worker` workflow manually. Runtime credentials stay in Cloudflare; deployment preserves them. Never duplicate model keys or public client tokens in repository secrets.
