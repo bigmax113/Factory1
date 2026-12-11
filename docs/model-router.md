@@ -8,8 +8,8 @@ The existing Cloudflare Worker is the model router. Its public translation API c
 flowchart LR
   A[Existing Cloudflare translation API] --> C[Central router in Cloudflare]
   B[Existing Render translation API] -->|Private service token| C
-  C --> D[Grok 4.3]
-  D -->|Technical failure| E[GPT-6 Luna]
+  C --> D[GPT-6 Luna high]
+  D -->|Technical failure| E[Grok 4.3]
   E -->|Technical failure| F[Claude Haiku 5.5]
 ```
 
@@ -25,7 +25,7 @@ Manage provider secrets only on `factory1-translator` in Cloudflare Workers → 
 | `ROUTER_API_TOKEN` | Separate private Render-to-router credential; same value on Cloudflare and Render |
 | `API_TOKEN` | Existing client credential of each public API; unchanged and separate from the router token |
 
-`MODEL_ORDER=xai,openai,anthropic` sets priority. To disable a provider, remove its name from this list. `XAI_MODEL`, `OPENAI_MODEL`, and `ANTHROPIC_MODEL` select its model. `PROVIDER_TIMEOUT_MS` defaults to 30000. Non-secret values are declared in `wrangler.toml`; persist changes there when editing through the dashboard.
+`MODEL_ORDER=openai,xai,anthropic` sets priority. To disable a provider, remove its name from this list. `XAI_MODEL`, `OPENAI_MODEL`, and `ANTHROPIC_MODEL` select its model. OpenAI requests use high reasoning effort. `PROVIDER_TIMEOUT_MS` defaults to 30000. Non-secret values are declared in `wrangler.toml`; persist changes there when editing through the dashboard.
 
 Render needs only `ROUTER_API_TOKEN`; its default `AI_ROUTER_URL` is `https://factory1-translator.bigmax113.workers.dev/internal/chat`. During rollout, Render preserves its old direct Grok mode until the router token is configured. Once configured, router failures never fall back to stale provider keys on Render. Its old `API_KEY` is unused in central mode and may be retired separately after verification.
 

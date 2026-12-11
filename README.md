@@ -1,6 +1,6 @@
 # Factory1 Translator API
 
-Cloudflare Worker version of the Factory1 translation service, with a shared Grok → OpenAI → Claude model router for Cloudflare and Render.
+Cloudflare Worker version of the Factory1 translation service, with a shared OpenAI GPT-6 Luna (high) → Grok 4.3 → Claude Haiku 5.5 model router for Cloudflare and Render.
 
 See [central router configuration and failover](docs/model-router.md).
 

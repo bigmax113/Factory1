@@ -12,6 +12,35 @@ const openai = (value = translated, status = "completed") => json({ status, outp
 const anthropic = () => json({ stop_reason: "end_turn", content: [{ type: "text", text: JSON.stringify(translated) }] });
 const route = fetchImpl => createModelRouter({ fetchImpl, log: () => {} });
 
+test("Default route uses GPT-6 Luna with high reasoning and accepts it without fallback", async () => {
+  const calls = [];
+  const result = await route(async (url, init) => {
+    calls.push(url);
+    assert.equal(url, "https://api.openai.com/v1/responses");
+    const body = JSON.parse(init.body);
+    assert.equal(body.model, "gpt-6-luna");
+    assert.deepEqual(body.reasoning, { effort: "high" });
+    assert.deepEqual(body.input, messages);
+    return openai();
+  }).complete(env, messages, { targets: ["pl", "ru"] });
+  assert.equal(result.provider, "openai");
+  assert.deepEqual(result.attempts, []);
+  assert.equal(calls.length, 1);
+});
+
+test("Default route tries Grok second if Luna is unavailable", async () => {
+  const calls = [];
+  const result = await route(async url => {
+    calls.push(url);
+    return url.includes("api.openai.com") ? new Response("", { status: 503 }) : xai();
+  }).complete(env, messages, { targets: ["pl", "ru"] });
+  assert.deepEqual(calls, ["https://api.openai.com/v1/responses", "https://api.x.ai/v1/chat/completions"]);
+  assert.equal(result.provider, "xai");
+  assert.deepEqual(JSON.parse(result.text), translated);
+});
+
+const grokFirst = { ...env, MODEL_ORDER: "xai,openai,anthropic" };
+
 for (const code of [401, 402, 403, 429, 500, 503]) {
   test(`Grok HTTP ${code} falls back to OpenAI with the same context`, async () => {
     const calls = [];
@@ -28,7 +57,7 @@ for (const code of [401, 402, 403, 429, 500, 503]) {
       assert.equal(body.store, false);
       return openai();
     });
-    const result = await router.complete(env, messages, { targets: ["pl", "ru"] });
+    const result = await router.complete(grokFirst, messages, { targets: ["pl", "ru"] });
     assert.equal(result.provider, "openai");
     assert.equal(result.attempts[0].status, code);
     assert.deepEqual(JSON.parse(result.text), translated);
@@ -57,7 +86,7 @@ test("Two unavailable providers reach Claude; system and prior turns are preserv
 for (const bad of [() => xai("not JSON"), () => xai({ pl: "only one target" }), () => xai({ pl: "", ru: "translated" }), () => xai(translated, "length")]) {
   test("Malformed, missing or truncated translations fall back instead of exporting blanks", async () => {
     let count = 0;
-    const result = await route(async () => ++count === 1 ? bad() : openai()).complete(env, messages, { targets: ["pl", "ru"] });
+    const result = await route(async () => ++count === 1 ? bad() : openai()).complete(grokFirst, messages, { targets: ["pl", "ru"] });
     assert.equal(result.provider, "openai");
     assert.deepEqual(JSON.parse(result.text), translated);
   });
@@ -71,7 +100,7 @@ test("OpenAI incomplete output falls through to Claude", async () => {
 });
 
 test("Unchanged technical terms are valid translations", async () => {
-  const result = await route(async () => xai({ uk: "USB C" })).complete(env, messages, { targets: ["uk"] });
+  const result = await route(async () => xai({ uk: "USB C" })).complete(grokFirst, messages, { targets: ["uk"] });
   assert.equal(result.provider, "xai");
   assert.equal(JSON.parse(result.text).uk, "USB C");
 });
@@ -81,7 +110,7 @@ test("Timeout is bounded and moves to the next provider", async () => {
   const result = await route(async (_url, init) => {
     if (++count === 1) return new Promise((_, reject) => init.signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true }));
     return openai();
-  }).complete({ ...env, PROVIDER_TIMEOUT_MS: "100" }, messages, { targets: ["pl", "ru"] });
+  }).complete({ ...grokFirst, PROVIDER_TIMEOUT_MS: "100" }, messages, { targets: ["pl", "ru"] });
   assert.equal(result.provider, "openai");
   assert.equal(result.attempts[0].result, "timeout");
 });
@@ -93,10 +122,10 @@ test("Rejected keys enter cooldown; rotating a key restores immediate eligibilit
     if (url.includes("x.ai") && init.headers.Authorization.includes("xai-test-secret")) return new Response("bad key", { status: 401 });
     return url.includes("x.ai") ? xai() : openai();
   });
-  await router.complete(env, messages);
-  const second = await router.complete(env, messages);
+  await router.complete(grokFirst, messages);
+  const second = await router.complete(grokFirst, messages);
   assert.equal(second.attempts[0].result, "cooldown");
-  const third = await router.complete({ ...env, API_KEY: "rotated-xai-secret" }, messages);
+  const third = await router.complete({ ...grokFirst, API_KEY: "rotated-xai-secret" }, messages);
   assert.equal(third.provider, "xai");
   assert.equal(calls.length, 4);
 });
@@ -161,7 +190,7 @@ test("Redirects never forward a provider credential to another host", async () =
     assert.ok(!url.includes("untrusted.example"));
     if (++calls === 1) return new Response("", { status: 302, headers: { Location: "https://untrusted.example/" } });
     return openai();
-  }).complete(env, messages, { targets: ["pl", "ru"] });
+  }).complete(grokFirst, messages, { targets: ["pl", "ru"] });
   assert.equal(result.provider, "openai");
   assert.equal(result.attempts[0].status, 302);
 });
@@ -172,7 +201,7 @@ test("Pathological response chunk counts are bounded before fallback", async () 
     if (++calls > 1) return openai();
     let sent = 0;
     return new Response(new ReadableStream({ pull(controller) { if (sent++ < 4100) controller.enqueue(new Uint8Array([32])); else controller.close(); } }), { headers: { "Content-Type": "application/json" } });
-  }).complete(env, messages, { targets: ["pl", "ru"] });
+  }).complete(grokFirst, messages, { targets: ["pl", "ru"] });
   assert.equal(result.provider, "openai");
   assert.equal(result.attempts[0].result, "response_too_large");
 });

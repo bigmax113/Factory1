@@ -38,7 +38,7 @@ export function parseTranslationJson(text, targets) {
 }
 
 function routes(env) {
-  const order = (env.MODEL_ORDER || "xai,openai,anthropic").split(",").map(s => s.trim()).filter(Boolean);
+  const order = (env.MODEL_ORDER || "openai,xai,anthropic").split(",").map(s => s.trim()).filter(Boolean);
   if (!order.length || order.length > 3 || new Set(order).size !== order.length || order.some(p => !Object.hasOwn(PROVIDERS, p))) {
     throw new RouterError(503, "server_misconfigured", "MODEL_ORDER must contain unique supported providers");
   }
@@ -58,7 +58,7 @@ function providerRequest(route, key, messages, maxTokens, jsonMode) {
     headers.Authorization = `Bearer ${key}`;
     if (route.provider === "openai") {
       body = { model: route.model, input: messages, max_output_tokens: maxTokens, store: false,
-        reasoning: { effort: "low" }, ...(jsonMode ? { text: { format: { type: "json_object" } } } : {}) };
+        reasoning: { effort: "high" }, ...(jsonMode ? { text: { format: { type: "json_object" } } } : {}) };
     } else {
       body = { model: route.model, messages, max_tokens: maxTokens,
         ...(jsonMode ? { response_format: { type: "json_object" } } : {}) };

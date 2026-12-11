@@ -11,7 +11,7 @@ SUPPORTED_LANGUAGES = ""
 CORS_ORIGIN = ""
 
 # One routing configuration for both the Cloudflare API and Render.
-MODEL_ORDER = "xai,openai,anthropic"
+MODEL_ORDER = "openai,xai,anthropic"
 OPENAI_MODEL = "gpt-6-luna"
 ANTHROPIC_MODEL = "claude-haiku-5-5"
 PROVIDER_TIMEOUT_MS = "30000"
